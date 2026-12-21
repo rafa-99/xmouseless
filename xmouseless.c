@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <signal.h>
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -66,17 +67,17 @@ struct {
 } scrollinfo;
 
 
-void get_pointer();
+void get_pointer(void);
 void move_relative(float x, float y);
 void click(unsigned int button, Bool is_press);
 void click_full(unsigned int button);
 void scroll(float x, float y);
 void handle_key(KeyCode keycode, Bool is_press);
-void init_x();
-void close_x();
+void init_x(void);
+void close_x(int exit_status);
 
 
-void get_pointer() {
+void get_pointer(void) {
     int x, y;
     int di;
     unsigned int dui;
@@ -126,7 +127,7 @@ void scroll(float x, float y) {
     }
 }
 
-void init_x() {
+void init_x(void) {
     int i;
     int screen;
 
@@ -134,6 +135,10 @@ void init_x() {
     XInitThreads();
 
     dpy = XOpenDisplay((char *) 0);
+    if (!dpy) {
+        fprintf(stderr, "cannot open display\n");
+        exit(EXIT_FAILURE);
+    }
     screen = DefaultScreen(dpy);
     root = RootWindow(dpy, screen);
 
@@ -230,8 +235,12 @@ void handle_key(KeyCode keycode, Bool is_press) {
         for (i = 0; i < LENGTH(shell_bindings); i++) {
             if (shell_bindings[i].keysym == keysym) {
                 if (fork() == 0) {
-                    system(shell_bindings[i].command);
-                    exit(EXIT_SUCCESS);
+                    /* don't let the command inherit the X connection */
+                    close(ConnectionNumber(dpy));
+                    setsid();
+                    execl("/bin/sh", "sh", "-c", shell_bindings[i].command,
+                            (char *) NULL);
+                    _exit(EXIT_FAILURE);
                 }
             }
         }
@@ -245,10 +254,13 @@ void handle_key(KeyCode keycode, Bool is_press) {
     }
 }
 
-int main () {
+int main(void) {
     char keys_return[32];
     int rc;
     int i, j;
+
+    /* let the kernel reap shell binding children, so no zombies are left */
+    signal(SIGCHLD, SIG_IGN);
 
     init_x();
 
